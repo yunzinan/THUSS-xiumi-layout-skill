@@ -1,0 +1,321 @@
+{
+  "meta": {
+    "id": "xiumi-workflow",
+    "title": "xiumi-layout 工作流",
+    "system": {
+      "name": "xiumi-layout",
+      "one_liner": "让 AI Agent 在秀米里复用旧推送模板、按固定规范排版、自检后同步到公众号的技能包"
+    },
+    "figure_kind": "request-path",
+    "column": "double",
+    "width_pt": 504,
+    "max_height_pt": 206,
+    "template": "pipeline",
+    "direction": "left-right",
+    "panels": 1,
+    "palette": "custom",
+    "font": "helvetica",
+    "font_cjk": "source-han-sans",
+    "step_markers": "circled-numbers",
+    "language": "zh",
+    "version": 1,
+    "caption_draft": "图 1｜xiumi-layout 工作流。① 读入原稿与配图并预检浏览器连接；② 在《推送模板表》找首选篇目、转存副本（无同类则从头排版）；③ 按字号层级、单一强调色与着重清单排版；④ 全文对照原稿逐项自检，发现问题回到 ③ 修正；⑤ 保存、导出并同步到公众号草稿。底部为运行底座：全部操作经 BrowserSkill 驱动用户已登录的浏览器完成，并以版本号与目标草稿作为交付证据。",
+    "open_questions": [
+      "五段式把 SKILL.md 的 7 个步骤合并了（连接 + 读稿 → ①；选模板 + 转存 → ②），如果 README 想把 7 步一一对应，需要拆成 7 张卡，字号会降到 6 pt 以下。",
+      "「无模板 → 从头排版」画成 ② 卡内虚线胶囊，不单独出卡；如果新用户更常走无模板路径，可以提升为独立分支。",
+      "强调色采用技能规范里的清华紫 #660874，而不是论文图常用的橙 / 蓝。",
+      "底部「运行底座」保留：它不是排版步骤，但说明了 BrowserSkill 依赖与「不模拟、不谎报」的边界。"
+    ],
+    "notes": "GitHub README banner, read on screen at ~2x. Skeleton follows ink-outline (white boxes, ink outlines, one saturated fill) but the accent is the skill's own theme colour #660874; the accent card is ② because 'reuse an old push as the template' is the skill's differentiator. Type is 7 / 6 pt because the delivered SVG is rendered at 1000 px wide; print floor is respected.",
+    "_notes": "Vertical rhythm is looser than the print medians on purpose: this is a README banner, not a paper figure."
+  },
+  "containers": [
+    {
+      "id": "runtime",
+      "label": "运行底座",
+      "kind": "solid",
+      "title_position": "top-left",
+      "role": "external",
+      "order": 0,
+      "note": "外部运行环境：BrowserSkill 驱动用户真实、已登录秀米的浏览器；副题说明整条流程都在这里发生"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "read",
+      "label": "读取与预检",
+      "kind": "module",
+      "role": "novel",
+      "size_hint": "m",
+      "order": 0,
+      "text_lines": [
+        "通读原稿与配图",
+        "bsk doctor 自检",
+        "查同篇写冲突"
+      ],
+      "notes": "输入是当次素材；预检写冲突是因为残留的编辑器标签页会周期性覆盖服务器"
+    },
+    {
+      "id": "template",
+      "label": "选模板 · 转存副本",
+      "kind": "module",
+      "role": "novel",
+      "emphasis": "accent",
+      "size_hint": "m",
+      "order": 1,
+      "text_lines": [
+        "模板表首选篇目",
+        "无模板 → 从头排"
+      ],
+      "notes": "卡内两枚胶囊：实线为模板表首选篇目（主路径），虚线为无同类模板时的备用路径；转存副本后只在副本上排版"
+    },
+    {
+      "id": "layout",
+      "label": "按方案排版",
+      "kind": "module",
+      "role": "novel",
+      "size_hint": "m",
+      "order": 2,
+      "text_lines": [
+        "标题 24/18/16px",
+        "强调色全篇唯一",
+        "着重 · 图注 · 署名"
+      ],
+      "notes": "字号层级来自 SKILL.md；强调色默认清华紫 #660874"
+    },
+    {
+      "id": "check",
+      "label": "逐项自检",
+      "kind": "module",
+      "role": "novel",
+      "size_hint": "m",
+      "order": 3,
+      "text_lines": [
+        "全文对照原稿",
+        "字号 · 标题 · 图注",
+        "组合组件保形"
+      ]
+    },
+    {
+      "id": "deliver",
+      "label": "保存与交付",
+      "kind": "module",
+      "role": "novel",
+      "size_hint": "m",
+      "order": 4,
+      "text_lines": [
+        "保存（版本号）",
+        "导出 → 同步",
+        "落到公众号草稿"
+      ]
+    },
+    {
+      "id": "bsk",
+      "label": "bsk CLI + 浏览器扩展",
+      "kind": "module",
+      "parent": "runtime",
+      "role": "external",
+      "size_hint": "s",
+      "order": 5,
+      "note": "BrowserSkill：以 shell 命令驱动用户已登录的浏览器"
+    },
+    {
+      "id": "browser",
+      "label": "已登录秀米的 Chrome / Edge",
+      "kind": "module",
+      "parent": "runtime",
+      "role": "external",
+      "size_hint": "s",
+      "order": 6
+    },
+    {
+      "id": "targets",
+      "label": "秀米编辑器 · 公众号后台",
+      "kind": "module",
+      "parent": "runtime",
+      "role": "external",
+      "size_hint": "s",
+      "order": 7
+    }
+  ],
+  "edges": [
+    {
+      "id": "read-template",
+      "from": "read",
+      "to": "template",
+      "kind": "data",
+      "weight": "main",
+      "from_side": "right",
+      "to_side": "left"
+    },
+    {
+      "id": "template-layout",
+      "from": "template",
+      "to": "layout",
+      "kind": "data",
+      "weight": "main",
+      "from_side": "right",
+      "to_side": "left"
+    },
+    {
+      "id": "layout-check",
+      "from": "layout",
+      "to": "check",
+      "kind": "data",
+      "weight": "main",
+      "from_side": "right",
+      "to_side": "left"
+    },
+    {
+      "id": "check-deliver",
+      "from": "check",
+      "to": "deliver",
+      "kind": "data",
+      "weight": "main",
+      "from_side": "right",
+      "to_side": "left"
+    },
+    {
+      "id": "recheck",
+      "from": "check",
+      "to": "layout",
+      "label": "发现问题 → 修正后复查",
+      "kind": "feedback",
+      "weight": "thin",
+      "route": "curved",
+      "from_side": "bottom",
+      "to_side": "bottom",
+      "note": "自检不通过时回到排版；画在卡片下方，不穿过主路径"
+    },
+    {
+      "id": "bsk-browser",
+      "from": "bsk",
+      "to": "browser",
+      "kind": "control",
+      "weight": "thin",
+      "from_side": "right",
+      "to_side": "left",
+      "note": "驱动"
+    },
+    {
+      "id": "browser-targets",
+      "from": "browser",
+      "to": "targets",
+      "kind": "control",
+      "weight": "thin",
+      "from_side": "right",
+      "to_side": "left",
+      "note": "页面操作"
+    }
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "attached_to": "read",
+      "text": "读入原稿与配图，预检浏览器连接与写冲突"
+    },
+    {
+      "n": 2,
+      "attached_to": "template",
+      "text": "查模板表、转存副本（无同类则从头排版）"
+    },
+    {
+      "n": 3,
+      "attached_to": "layout",
+      "text": "按字号层级、单一强调色与着重清单排版"
+    },
+    {
+      "n": 4,
+      "attached_to": "check",
+      "text": "逐项自检，发现问题回到第 3 步修正"
+    },
+    {
+      "n": 5,
+      "attached_to": "deliver",
+      "text": "保存、导出并同步到公众号草稿"
+    }
+  ],
+  "legend": {
+    "mode": "none"
+  },
+  "annotations": [
+    {
+      "id": "boundary",
+      "text": "不模拟 · 不绕过 · 不谎报",
+      "anchor": "runtime",
+      "leader": false,
+      "kind": "label",
+      "side": "right"
+    },
+    {
+      "id": "done",
+      "text": "完成标准：保存后版本号已变 · 导出无报错 · 目标公众号草稿可见；未确认即如实说明",
+      "leader": false,
+      "kind": "label",
+      "side": "bottom"
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "same-width",
+      "targets": [
+        "read",
+        "template",
+        "layout",
+        "check",
+        "deliver"
+      ],
+      "note": "五张阶段卡等宽"
+    },
+    {
+      "kind": "same-height",
+      "targets": [
+        "bsk",
+        "browser",
+        "targets"
+      ]
+    },
+    {
+      "kind": "distribute-h",
+      "targets": [
+        "read",
+        "template",
+        "layout",
+        "check",
+        "deliver"
+      ]
+    },
+    {
+      "kind": "same-height",
+      "targets": [
+        "read",
+        "template",
+        "layout",
+        "check",
+        "deliver"
+      ],
+      "note": "五张阶段卡等高"
+    }
+  ],
+  "style_overrides": {
+    "palette_roles": {
+      "canvas": "#ffffff",
+      "container": "#f6f6f6",
+      "lane": "#f7f7f7",
+      "module": "#fbfbfb",
+      "module-alt": [
+        "#f3e9f5",
+        "#eeeeee"
+      ],
+      "accent": "#660874",
+      "stroke": "#222222",
+      "text": "#141414",
+      "text-muted": "#5c5c5c",
+      "arrow": "#6b6b6b",
+      "arrow-accent": "#660874",
+      "legend": "#ffffff"
+    },
+    "corner_radius_pt": 2,
+    "note": "ink-outline skeleton with the skill's own 清华紫 #660874 as the single accent (SKILL.md「样式方案」)."
+  }
+}

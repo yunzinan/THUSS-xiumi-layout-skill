@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 504 206" width="504pt" height="206pt"
+     font-family="'TeX Gyre Heros', 'Source Han Sans CN', 'Source Han Sans SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'PingFang SC', sans-serif"
+     font-size="6" data-spec="xiumi-workflow" data-spec-version="1">
+  <title>xiumi-layout 工作流</title>
+  <desc>五段流水线：读取与预检 → 选模板·转存 → 按方案排版 → 逐项自检 → 保存与交付；自检不通过回到排版；底部为运行底座（BrowserSkill bsk → 已登录的浏览器 → 秀米 / 公众号后台）。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 6 6" refX="5.7" refY="3" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse" markerUnits="strokeWidth">
+      <path d="M0 0.7 L5.5 3 L0 5.3 Z" fill="#6b6b6b"/>
+    </marker>
+  </defs>
+
+  <!-- ============ 运行底座 ============ -->
+  <g id="c:runtime" data-kind="container" data-role="external">
+    <rect x="12" y="110" width="480" height="64" rx="3" fill="#f6f6f6" stroke="#e2e2e2" stroke-width="0.7"/>
+    <text x="22" y="126" font-size="7" font-weight="bold" fill="#141414">运行底座</text>
+    <text x="56" y="126" font-size="6" fill="#5c5c5c">BrowserSkill 驱动你真实、已登录的浏览器</text>
+  </g>
+
+  <!-- ============ 主路径 · 回退 · 底座连接 ============ -->
+  <g id="e:read-template" data-kind="edge" data-from="read" data-to="template" data-edge-kind="data" data-step="1">
+    <path d="M96.5 49 H109.5" fill="none" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrow)"/>
+  </g>
+  <g id="e:template-layout" data-kind="edge" data-from="template" data-to="layout" data-edge-kind="data" data-step="2">
+    <path d="M195.5 49 H208.5" fill="none" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrow)"/>
+  </g>
+  <g id="e:layout-check" data-kind="edge" data-from="layout" data-to="check" data-edge-kind="data" data-step="3">
+    <path d="M294.5 49 H307.5" fill="none" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrow)"/>
+  </g>
+  <g id="e:check-deliver" data-kind="edge" data-from="check" data-to="deliver" data-edge-kind="data" data-step="4">
+    <path d="M393.5 49 H406.5" fill="none" stroke="#6b6b6b" stroke-width="1" marker-end="url(#arrow)"/>
+  </g>
+  <g id="e:recheck" data-kind="edge" data-from="check" data-to="layout" data-edge-kind="feedback" data-step="5">
+    <path d="M351 84.5 V91.5 Q351 100 342.5 100 H260.5 Q252 100 252 91.5 V85.5"
+          fill="none" stroke="#6b6b6b" stroke-width="0.7" marker-end="url(#arrow)"/>
+    <text x="301.5" y="96" text-anchor="middle" font-size="6" fill="#5c5c5c">发现问题 → 修正后复查</text>
+  </g>
+  <g id="e:bsk-browser" data-kind="edge" data-from="bsk" data-to="browser" data-edge-kind="control">
+    <path d="M94.5 147 H114.5" fill="none" stroke="#6b6b6b" stroke-width="0.7" marker-end="url(#arrow)"/>
+  </g>
+  <g id="e:browser-targets" data-kind="edge" data-from="browser" data-to="targets" data-edge-kind="control">
+    <path d="M210.5 147 H230.5" fill="none" stroke="#6b6b6b" stroke-width="0.7" marker-end="url(#arrow)"/>
+  </g>
+
+  <!-- ============ 五张阶段卡 ============ -->
+  <g id="n:read" data-kind="node" data-role="novel">
+    <rect x="12" y="14" width="84" height="70" rx="2" fill="#fbfbfb" stroke="#222222" stroke-width="0.7"/>
+    <text x="54" y="32" text-anchor="middle" font-size="7" font-weight="bold" fill="#141414">读取与预检</text>
+    <text x="54" y="45" text-anchor="middle" font-size="6" fill="#4d4d4d">通读原稿与配图</text>
+    <text x="54" y="56" text-anchor="middle" font-size="6" fill="#4d4d4d">bsk doctor 自检</text>
+    <text x="54" y="67" text-anchor="middle" font-size="6" fill="#4d4d4d">查同篇写冲突</text>
+  </g>
+
+  <g id="n:template" data-kind="node" data-role="novel">
+    <rect x="111" y="14" width="84" height="70" rx="2" fill="#660874" stroke="#4a0554" stroke-width="0.7"/>
+    <text x="153" y="32" text-anchor="middle" font-size="7" font-weight="bold" fill="#ffffff">选模板 · 转存副本</text>
+    <rect x="118" y="40" width="70" height="15" rx="7.5" fill="#ffffff" stroke="#ffffff" stroke-width="0.7"/>
+    <text x="153" y="49.78" text-anchor="middle" font-size="6" fill="#660874">模板表首选篇目</text>
+    <rect x="118" y="58" width="70" height="15" rx="7.5" fill="none" stroke="#ffffff" stroke-width="0.7" stroke-dasharray="2.5 1.9"/>
+    <text x="153" y="67.78" text-anchor="middle" font-size="6" fill="#ffffff">无模板 → 从头排版</text>
+  </g>
+
+  <g id="n:layout" data-kind="node" data-role="novel">
+    <rect x="210" y="14" width="84" height="70" rx="2" fill="#fbfbfb" stroke="#222222" stroke-width="0.7"/>
+    <text x="252" y="32" text-anchor="middle" font-size="7" font-weight="bold" fill="#141414">按方案排版</text>
+    <text x="252" y="45" text-anchor="middle" font-size="6" fill="#4d4d4d">标题 24/18/16px</text>
+    <text x="252" y="56" text-anchor="middle" font-size="6" fill="#4d4d4d">强调色全篇唯一</text>
+    <text x="252" y="67" text-anchor="middle" font-size="6" fill="#4d4d4d">着重 · 图注 · 署名</text>
+  </g>
+
+  <g id="n:check" data-kind="node" data-role="novel">
+    <rect x="309" y="14" width="84" height="70" rx="2" fill="#fbfbfb" stroke="#222222" stroke-width="0.7"/>
+    <text x="351" y="32" text-anchor="middle" font-size="7" font-weight="bold" fill="#141414">逐项自检</text>
+    <text x="351" y="45" text-anchor="middle" font-size="6" fill="#4d4d4d">全文对照原稿</text>
+    <text x="351" y="56" text-anchor="middle" font-size="6" fill="#4d4d4d">字号 · 标题 · 图注</text>
+    <text x="351" y="67" text-anchor="middle" font-size="6" fill="#4d4d4d">组合组件保形</text>
+  </g>
+
+  <g id="n:deliver" data-kind="node" data-role="novel">
+    <rect x="408" y="14" width="84" height="70" rx="2" fill="#fbfbfb" stroke="#222222" stroke-width="0.7"/>
+    <text x="450" y="32" text-anchor="middle" font-size="7" font-weight="bold" fill="#141414">保存与交付</text>
+    <text x="450" y="45" text-anchor="middle" font-size="6" fill="#4d4d4d">保存（版本号）</text>
+    <text x="450" y="56" text-anchor="middle" font-size="6" fill="#4d4d4d">导出 → 同步</text>
+    <text x="450" y="67" text-anchor="middle" font-size="6" fill="#4d4d4d">落到公众号草稿</text>
+  </g>
+
+  <!-- ============ 底座内的三枚胶囊 ============ -->
+  <g id="n:bsk" data-kind="node" data-role="external" data-parent="runtime">
+    <rect x="22" y="136" width="72" height="22" rx="2" fill="#ffffff" stroke="#cfcfcf" stroke-width="0.7"/>
+    <text x="58" y="149.28" text-anchor="middle" font-size="6" fill="#222222">bsk CLI + 浏览器扩展</text>
+  </g>
+  <g id="n:browser" data-kind="node" data-role="external" data-parent="runtime">
+    <rect x="116" y="136" width="94" height="22" rx="2" fill="#ffffff" stroke="#cfcfcf" stroke-width="0.7"/>
+    <text x="163" y="149.28" text-anchor="middle" font-size="6" fill="#222222">已登录秀米的 Chrome / Edge</text>
+  </g>
+  <g id="n:targets" data-kind="node" data-role="external" data-parent="runtime">
+    <rect x="232" y="136" width="81" height="22" rx="2" fill="#ffffff" stroke="#cfcfcf" stroke-width="0.7"/>
+    <text x="272.5" y="149.28" text-anchor="middle" font-size="6" fill="#222222">秀米编辑器 · 公众号后台</text>
+  </g>
+
+  <!-- ============ 序号圆点 ============ -->
+  <g id="s:1" data-kind="step" data-attached-to="read">
+    <circle cx="54" cy="14" r="6.5" fill="#660874"/>
+    <text x="54" y="16.3" text-anchor="middle" font-size="6" font-weight="bold" fill="#ffffff">1</text>
+  </g>
+  <g id="s:2" data-kind="step" data-attached-to="template">
+    <circle cx="153" cy="14" r="6.5" fill="#ffffff" stroke="#4a0554" stroke-width="0.7"/>
+    <text x="153" y="16.3" text-anchor="middle" font-size="6" font-weight="bold" fill="#660874">2</text>
+  </g>
+  <g id="s:3" data-kind="step" data-attached-to="layout">
+    <circle cx="252" cy="14" r="6.5" fill="#660874"/>
+    <text x="252" y="16.3" text-anchor="middle" font-size="6" font-weight="bold" fill="#ffffff">3</text>
+  </g>
+  <g id="s:4" data-kind="step" data-attached-to="check">
+    <circle cx="351" cy="14" r="6.5" fill="#660874"/>
+    <text x="351" y="16.3" text-anchor="middle" font-size="6" font-weight="bold" fill="#ffffff">4</text>
+  </g>
+  <g id="s:5" data-kind="step" data-attached-to="deliver">
+    <circle cx="450" cy="14" r="6.5" fill="#660874"/>
+    <text x="450" y="16.3" text-anchor="middle" font-size="6" font-weight="bold" fill="#ffffff">5</text>
+  </g>
+
+  <!-- ============ 注释 ============ -->
+  <g id="a:boundary" data-kind="annotation" data-anchor="runtime">
+    <text x="492" y="126" text-anchor="end" font-size="6" fill="#5c5c5c">不模拟 · 不绕过 · 不谎报</text>
+  </g>
+  <g id="a:done" data-kind="annotation">
+    <line x1="12" y1="184" x2="492" y2="184" stroke="#dcdcdc" stroke-width="0.7"/>
+    <g data-symbol="shield-check" transform="translate(12,187.5)" fill="none" stroke="#660874"
+       stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 0.875L8.75 2.25V5.125C8.75 7.25 7.125 8.5 5 9.125C2.875 8.5 1.25 7.25 1.25 5.125V2.25Z"/>
+      <path d="M3.25 4.8125L4.5 6.125L6.875 3.625"/>
+    </g>
+    <text x="26" y="195" font-size="6" fill="#141414"><tspan font-weight="bold">完成标准</tspan><tspan fill="#5c5c5c">：保存后版本号已变 · 导出无报错 · 目标公众号草稿可见；不以点击或进度条为证据，未确认即如实说明</tspan></text>
+  </g>
+</svg>
