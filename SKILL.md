@@ -9,7 +9,7 @@ description: 在秀米网页中沿用已有推送模板或从零排版公众号�
 
 ## 运行条件与适配
 
-- 本 skill 提供排版流程，不附带浏览器控制程序。浏览器操作统一指定使用 BrowserSkill（Tencent/BrowserSkill，`bsk` CLI + 浏览器扩展）：它驱动用户真实、已登录秀米的 Chrome/Edge，在独立 Agent Window 中工作，以 shell 命令执行，因此在任何能运行 shell 的 agent 上操作方式一致。仍需宿主具备读取原稿和配图的能力。
+- 本 skill 提供排版流程和 `scripts/` 下只依赖 Python 标准库与 bsk 的辅助脚本，不附带浏览器控制程序。浏览器操作统一指定使用 BrowserSkill（Tencent/BrowserSkill，`bsk` CLI + 浏览器扩展）：它驱动用户真实、已登录秀米的 Chrome/Edge，在独立 Agent Window 中工作，以 shell 命令执行，因此在任何能运行 shell 的 agent 上操作方式一致。仍需宿主具备读取原稿和配图的能力。
 - 尊重用户当次明确指定的其他操作方式（如宿主原生 Computer Use）；未指定时按上一条使用 BrowserSkill。`bsk` 未安装、扩展未连接或目标浏览器未登录秀米时，如实说明并停下等待处理，不模拟操作、不谎报完成，也不擅自换用其他自动化方式。
 - 安装与跨 agent 使用方法见 [安装说明](INSTALL.md)。
 
@@ -21,7 +21,7 @@ description: 在秀米网页中沿用已有推送模板或从零排版公众号�
 - 记录编辑前的正文和用户已经做过的修改。多轮任务中重新检查当前页面，避免覆盖用户在两次操作之间的新修改。
 - **开工前预检写冲突**：排版（尤其逐字改动）开始前，用 `bsk tab list` 检查同一篇图文是否已在其他标签页打开（用户窗口或历史会话残留）——任何打开该图文的编辑器标签页都会约每 10 分钟自动保存一次其内存状态，会周期性覆盖服务器并令本会话保存失败（详见「保存与同步」的保存失败与多开写战）。发现冲突页先请用户关闭；用户不在时按同节转存新副本绕开。
 - 图文信息中的“请输入作者”一栏默认不填写，留空即可；供稿人信息只在文末署名区体现。
-- 实际操作前阅读 [界面操作与常见问题](references/ui-operations.md)。开工前用 `bsk doctor` 确认守护进程与扩展连接正常；多个浏览器实例在线时用 `bsk browsers` 确认哪个已登录秀米，并在 `bsk session start --browser <id>` 中显式指定。具体元素、坐标和菜单状态以实时观察为准。
+- 实际操作前阅读 [界面操作与常见问题](references/ui-operations.md)。开工前用 `bsk doctor` 确认守护进程与扩展连接正常；多个浏览器实例在线时用 `bsk browsers` 确认哪个已登录秀米，打开页面时用 `--browser <id>` 显式指定。**每次用 `bsk open` 打开页面、导航或重新加载之后，立刻运行 `python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>` 保活**：被遮住的 Agent Window 里的页面会被浏览器冻结，之后全部操作报 `A page frame is not responding`。具体元素、坐标和菜单状态以实时观察为准。
 
 ## 模板查找与转存（模板表工作流）
 

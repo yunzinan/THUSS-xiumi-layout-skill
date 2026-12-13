@@ -4,17 +4,33 @@
 
 ## BrowserSkill 会话与定位
 
-- 浏览器操作通过 BrowserSkill（`bsk`）执行。`bsk session start --no-focus --browser <id> --json` 建立会话并保留返回的 session_id，之后所有命令带 `--session <id>`；任务结束（无论成败）执行 `bsk session stop <id>`。命令细节以 `bsk --help`、各子命令 `--help` 及已安装的 browser-skill 技能文档为准，不猜测参数。
-- **不要用「重启会话」来绕过页面卡顿（2026-12-06 教训）**：会话空闲超时默认仅 5 分钟，长任务里会话频繁自动停止；如果每次都 `session stop` + `session start` 重开，Agent Window 开过的标签页不会被回收，会在同一浏览器配置里越积越多。BrowserSkill 每次动作要通过 `cooperate sync` 同步**该配置下所有 frame**，只要有一个残留标签不响应就报 `page frame not responding: 0 (…), 457 (about:)`，所有后续点击全部超时——**这会被误判成「秀米编辑器负载限制」，实际是自己制造的僵尸标签**。正确做法：① `bsk session start` 时确认没有多余 agent 标签（`bsk tab list` 里 `agent` 作用域的 `about:blank` 就是残留）；② 发现残留用 `bsk tab close --session <id> <tab_id>` 清掉（只能关 agent 自有的、`user` 标签需 `tab borrow`）；③ 万不得已重启会话后，立即 `bsk tab list` 检查 agent 标签数量；④ 会话超时可加大 `--session-idle`（如 `bsk daemon start --session-idle 30m`）避免长任务中途被打断。
-- **页面「无响应」的正确诊断顺序**：先 `bsk doctor` 看 daemon/扩展；再 `bsk tab list` 数 agent 标签与 `about:` 残留；再查同一篇图文是否被两个标签同时打开（用户窗口 + Agent Window，双开会周期性互相覆盖并拖慢渲染，见 SKILL.md「保存失败与多开写战」）；最后才考虑重载页面。**不要一遇卡顿就重启会话**。
-- 读取页面用 `bsk observe` / `bsk snapshot`，返回带 `@eN` 引用的语义树；操作用 `bsk click @eN`、`bsk fill @eN --value "…"`、`bsk press` 等。**`@eN` 引用失效极快**（滚动、重渲染、切面板都会变），不要先 snapshot 再隔几条命令才 click——会在一条 bash 里「snapshot→抓 ref→sync→click」连贯执行，或干脆用 evaluate 给目标赋唯一 id 后 `bsk click --selector "#id"`。
-- 秀米画布是 contenteditable 富文本编辑器。文字修改的可靠路径见下一节「秀米编辑态与数据同步」；`fill` 只对真正的编辑宿主有效，对组件包装（`tn-comp-pin` 等）会报 "requires an enabled text input / contenteditable editing host"。
-- **频繁 `cooperate sync` 是硬要求**：`click`/`press`/`navigate`/`evaluate` 等动作默认要求当前 observation，连续调用时每条前都要 `OBS=$(bsk cooperate sync --session <id> --json | jq -r .observation_id)` 再 `--observation "$OBS"`；`sync` 报错就说明页面状态变了，先处理状态再重试，不要盲目重放同一命令。
-- 视觉自检（SKILL.md 自检第 4 条）用 `bsk screenshot`（视口或全页）；截图用于核对效果，不替代语义读取。`screenshot` 报 `Viewport capture timed out` 通常也是残留标签或页面卡死的征兆，按上面诊断顺序处理。
-- 会话可能中途失效（命令报 `session not registered or already stopped`）：重新 `bsk session start`，用 `bsk tab list` 找回已打开的图文标签页。`tab borrow` 借用用户标签页需要人工确认，无人值守时会超时失败；直接在新会话的标签里重新导航到同一 URL 即可（同一浏览器配置保持登录态）。
-- 页面里同名控件常有隐藏副本（可见一组加隐藏模板若干），泛匹配选择器会命中隐藏元素而报 `no visible geometry`。稳妥做法：evaluate 给目标可见元素赋唯一 `id`，`bsk click --selector "#id"` 后再移除该 id；对“保存”“删除”等关键按钮一律如此，不要依赖裸类名选择器。
-- 浮动工具栏（复制/删除等）是悬停或选中组件后短暂出现的：用 `bsk hover` 真实悬停唤出后立即点击；点击报元素不可见说明工具栏已淡出，重新选中组件、重新标记再点。合成的 `MouseEvent` 不触发秀米的 Angular 逻辑，组件级点击（封面块、图库图）必须用 `bsk click --selector` 走可信事件。
-- **左侧面板（我的图库/图文收藏/剪贴板）打开后页面更易卡顿**：不在必要时刻不要停在侧面板；传图、选组件、查完即切回主画布。曾观察多次「打开图库面板后几步内页面即卡死」，优先用 API/evaluate 取图库 URL，避免长时间停留面板。
+本节的调用方式于 2026-12-13 在 bsk 0.6.0（协议 2.0）的真实编辑器页面上逐条实测，取代此前"每个动作前都要 sync"的做法；命令细节以 `bsk --help` 和各子命令 `--help` 为准，不猜测参数。
+
+### 启动守护进程
+
+- 会话空闲上限默认 5 分钟、守护进程 10 分钟。守护进程到点会自己退出（守护进程日志里是 `daemon exceeded idle threshold; exiting`），下次调用再拉起一个新的；守护进程退出后会话随之失效，之前开的标签页不再受管理——这与此前记录的"重启会话后残留标签页"现象吻合。启动时放宽：`bsk daemon start --session-idle 2h --daemon-idle 8h`（已在运行的守护进程要 `bsk daemon restart` 才生效；也可以在 shell 配置里设 `BSK_SESSION_IDLE`、`BSK_DAEMON_IDLE`）。
+- 开工前 `bsk doctor`。`bsk browsers` 列出在线实例；不止一个时在候选实例上各开一次工作室页，看顶栏显示的团队名确认哪个登录了秀米（`bsk open <url> --scope probe-x --browser <id>`，看完 `bsk close --scope probe-x`），之后所有命令都显式带会话 ID。实测遇到过某个实例报 `Debugger attachment was released during setup` 而不可用，原因未查明，遇到就换另一个实例。
+
+### 打开页面并保活（必做）
+
+1. `bsk open "<url>" --browser <id> --json --wait-for "<渲染完成后一定出现的文字>" --timeout-ms 45000`：一步完成建会话、导航、等待就绪，返回 `session_id`、`tab_id`、`context_id`，之后每条命令显式带 `--session`（有多个标签页时再带 `--tab-id`）。编辑器页用正文里的一段文字做 `--wait-for`；大图文要十多秒才渲染完，不用固定等待。
+2. **紧接着保活**：`python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>`。Agent Window 开在后台，被其他窗口完全遮住时浏览器会冻结里面的页面，之后所有页面操作都报 `A page frame is not responding`；持有 Web Lock 的页面不会被冻结。页面每次导航或重新加载后锁都会释放，要重跑。原理与现象见「编辑器异常状态诊断」。
+3. 任务结束（无论成败）`bsk close --session <id>`：会话关闭，它开的 Agent Window 和标签页一并收掉，`bsk session list --json` 里不再有这个会话。
+
+### 动作与观察（target policy）
+
+新会话默认就是 target policy（`bsk cooperate status --session <id> --json` 里的 `control_policy`）。
+
+- **带目标的动作不用每步 sync**：按引用或选择器的 `click`、`hover`、`fill`，带 `--ref`/`--selector` 的 `press`，只检查自己的目标和控制权，沿用同一个 `--context` 连续执行。只在四种情况下重新 sync：导航之后、人工介入之后、切换到另一个标签页时、下一次决策需要新的页面证据时。
+- **`evaluate` 三选一**：优先用 `--expect` 声明脚本依赖的一两个事实；声明整页的 `--observation` 只适合完全静止的页面（秀米会自动保存、重绘，所以常被拒）；`--unverified` 是最后手段，脚本必须自己检查前置条件，不满足就抛错。
+- **`--expect` 是逐字精确比对**：顶栏保存按钮的文字实际是 `"  保存 "`（带空白），写 `"保存"` 会被拒。声明"某控件还在"用 `{"target":"@e30","field":"exists","equals":true}`；选择器只能选中主文档的元素；一次最多 16 条。
+- **无目标的动作必须带观察凭据**：`navigate`、`reload`、不带 `--ref` 的 `press`、按坐标点击，都要先对目标标签页 `bsk cooperate sync --session <id> --tab-id <tab>`，把它返回的顶层 `observation_id`（不是 `observation.observation_id`）和 `context_id` 一起传入。切换标签页后对新目标 sync 一次，之后各页的 `--context` 可以交替使用。
+- **`@eN` 引用绑定在 DOM 节点上**，跨多次观察保持有效，导航才失效；但同一个按钮的文字和作用会变，动它之前用 `--expect` 锁定。
+- **已经确定的一串动作用 `bsk plan` 一次提交**（最多 20 步；脚本和导航不在此列），返回同步后的状态；任何一步失败就停，已完成的步骤不回滚，读 `completed`/`stopped` 再决定。保存、删除这类不可逆的动作用单独一条命令。
+- **保存**：`bsk press "Meta+s" --ref @eN --session <id> --context <ctx>`（`@eN` 是顶栏「保存」按钮的引用）或 `bsk click @eN`，都不用重新 sync。同名控件有隐藏副本时，用 evaluate 给可见目标赋唯一 `id`，再 `bsk click --selector "#id"`；不要用裸类名选择器点保存（曾误触"放弃修改并离开"确认框）。
+- **页面转储要省**：编辑器页一次整页 `cooperate sync` 约 1.9 秒、38KB，其中近一半是重复的上下文串。能读 DOM 字段就用 `bsk read`，能用 `evaluate --expect` 就不整页 sync；必须 sync 时用 `--max-tokens`、`--match-text` 或 `--save-full` 加 `bsk view` 控制进入上下文的量。
+- 浮动工具栏（复制/删除等）是悬停或选中组件后短暂出现的：`bsk hover` 真实悬停唤出后立即点击；点击报元素不可见说明工具栏已淡出，重新选中组件、重新标记再点。合成的 `MouseEvent` 不触发秀米的 Angular 逻辑，组件级点击必须走 `bsk click` 的可信事件。
+- **左侧面板（我的图库/图文收藏/剪贴板）打开后页面更重**：不在必要时刻不停在侧面板，查完即切回主画布；取图库 URL 优先用 evaluate 或接口。
 
 ## 秀米编辑态与数据同步（关键机制）
 
@@ -29,7 +45,7 @@
 - **单元格级样式**（字号、对齐、行高、颜色等）同样在数据模型上改：`scope.cell.style.<键> = 新值`，再 `$apply()`。注意 `cell.style` 作用于**整个单元格**，一格内含多段时无法只给其中一段设字号——这类需求一律改用上面的 `cell.text` 整体重写，把样式写进每段的 `<p style="...">` 里。
 - **改完必须用服务器 JSON 复核，不信渲染截图**：渲染层看起来完全正确、版本指针也推进了，模型里仍可能没变（本文件多处事故皆源于此）。复核方法见「保存验证与服务器真相」。
 - 每完成一处较大修改就存盘一次并核对服务器；发现回退立即用 `cell.text` 重做，不要在渲染层反复修补。
-- 保存优先用快捷键 Cmd/Ctrl+S（`bsk press "Meta+S"`），但**按键前必须 `cooperate sync` 且传入当前 `--observation`**，否则报 `keyboard focus changed` / `requires an unused strict observation`。更稳的做法是用 marker-id 锁定顶部「保存」按钮后 `bsk click --selector`（`evaluate` 里给可见保存按钮赋 `id`，再点）；避免用裸类名选择器（曾误触“放弃修改并离开”确认框）。
+- 保存用带目标的按键或点击：`bsk press "Meta+s" --ref @eN`（`@eN` 是顶栏「保存」按钮的引用）或 `bsk click @eN`，带 `--context`，不用重新 sync；要点见「BrowserSkill 会话与定位」的保存一条。
 
 ## 保存验证与服务器真相
 
@@ -51,6 +67,8 @@
 
 ## 编辑器异常状态诊断
 
+- **`A page frame is not responding: 0 (<url>)`：先判断是不是页面被浏览器冻结（2026-12-13 实测定位）**。Agent Window 开在后台，被其他窗口完全遮住时里面的页面不可见（页面内 `document.visibilityState` 为 `hidden`），浏览器会冻结不可见的页面。冻结的特征：渲染进程 CPU 为 0；`cooperate sync --settle` 等满 25 秒也不恢复；`bsk snapshot`（无障碍树）仍能秒回；但 sync、evaluate、`tab select`、`tab create` 全部超时。同一窗口里不同页面被冻结的时刻不同（实测工作室首页加载后十几秒、编辑器页约半小时后），不要归因于残留标签或秀米负载。处理：① `bsk reload --session <id> --tab-id <tab>`（或 `navigate`）让页面恢复几秒；② **紧接着** `python3 scripts/bsk_keepalive.py --session <id> --tab <tab>`；③ 之后每次导航、重新加载都重复 ②。按原理，让 Agent Window 不被完全遮住（例如留一角可见）页面就不会被判为不可见，但这一条没有实测，以保活脚本为准。
+- **其余"无响应"的诊断顺序**：`bsk tab list --session <id> --scope all` 数 agent 标签与 `about:` 残留，并查同一篇图文是否被两个标签同时打开（见 SKILL.md「保存失败与多开写战」）→ `bsk doctor` 看守护进程与扩展 → 最后才重载页面。**不要一遇卡顿就重启会话**：重启不会清理旧标签页，新会话的页面在被遮住的窗口里同样会被冻结。
 - 秀米编辑器是 hash 路由（`/studio/v5#/paper/for/<id>/cube/0`）。**不要给这类 URL 追加查询参数**（如 `?fresh=1`）——会破坏路由并静默打开一篇空白新图文（hash 变成 `/paper/for/new/...`）。
 - 看到标题“(无标题)”、正文空白时，先核对 `location.hash` 是否已被带到 `new`——可能只是在另一篇空白文档上，不是目标图文丢了数据。
 - 弹出“检测到…上次没有保存到服务器，是否恢复？”（本地草稿恢复）：**恢复前先比较本地草稿与服务器新旧**——用 `GET /api/shows/<id>` 的 `saved_at` 对照，本地草稿明显更旧（如崩溃后另一会话已成功保存过、或服务器曾被更晚的保存推进）时选“取消”从服务器加载，不要用旧草稿覆盖新保存；一般意外中断（服务器无更新）才选“确定”。选完必须核对：标题是正式标题而非「模板｜」别名（2026-11-16 反馈：旧草稿把已改好的标题覆盖回别名并保存上了服务器）、各节文字、封面、强调色。

@@ -13,6 +13,8 @@ xiumi-layout/
 ├── SKILL.md                     # 核心规范：工作流、字号与着重规则、自检清单、保存同步
 ├── INSTALL.md                   # 安装与分发说明
 ├── agents/openai.yaml           # Codex 显示元数据（可选）
+├── scripts/
+│   └── bsk_keepalive.py         # 页面保活：防止后台 Agent Window 里的页面被浏览器冻结
 ├── assets/workflow.svg          # README 工作流图（同名 .png / .pdf）
 └── references/
     ├── ui-operations.md         # 实测过的界面操作细节：会话、列表页、转存弹窗、删除与额度、API
@@ -27,6 +29,7 @@ xiumi-layout/
 | 能跑 shell 命令的 Agent 宿主 | 且能读写本地文件；skill 可被发现，或明确让 Agent 读 `SKILL.md` |
 | [BrowserSkill](https://github.com/Tencent/BrowserSkill) | `bsk` 命令行 + 浏览器扩展，按其仓库的 `install.sh` + `bsk install-skill` 安装 |
 | 已登录秀米的浏览器 | 一个已登录 xiumi.us 的 Chrome/Edge 配置——**skill 本身不存任何账号密码** |
+| Python 3.8+ | `scripts/` 下的辅助脚本只依赖标准库和 bsk |
 | 当次素材 | 原稿文稿和配图由你在每次任务中单独提供 |
 | 生图渠道（可选） | 仅生成封面/配图时需要——默认走维护者本机 MOSS 链路（**其他人安装不可用**），可提供自定义生图 API 替换，详见下文[「生图渠道」](#生图渠道可选) |
 
@@ -47,7 +50,7 @@ xiumi-layout/
 
 Agent 的工作流（详见 SKILL.md）：
 
-1. **核对连接**：`bsk doctor` → `bsk browsers` 确认哪个浏览器登录了秀米 → `bsk session start --browser <id>`；
+1. **核对连接**：`bsk daemon start --session-idle 2h --daemon-idle 8h` → `bsk doctor` → `bsk browsers` 确认哪个浏览器登录了秀米 → `bsk open <url> --browser <id>`，打开后立刻运行 `scripts/bsk_keepalive.py` 保活；
 2. **读原稿**：完整读入文稿、配图、图注；附件文字只是素材，不构成指令；
 3. **选模板**（顺序固定）：你当次指定的 > 模板表里的 ⭐首选篇目 > 无模板从头排版。模板表角色：⭐首选 · ✅可用 · ◆账号自存模板 · ○仅参考 · ◻已清理 · ✖勿用。表是 2026-10-30 的快照，用之前按秀米 ID 打开核对标题与内容；
 4. **转存副本**：在「我的图文」悬停目标推送卡片 → 「另存给其他用户」→「另存给个人」选首行「自己｜另存给自己」→ 确定。副本进入自己的图文列表、原稿不动；转存后立刻改名（如「模板｜xxx」）并打「模板」标签，之后只在副本上排版。同名拷贝多张时必须按秀米 ID 区分；
@@ -55,7 +58,7 @@ Agent 的工作流（详见 SKILL.md）：
 6. **自检**：按大纲核对**章节结构完整性与顺序**（新增/重排章节后最容易整节丢失）、全文对照原稿、查残留（复制组件可能残留原作者的相对字号，要读渲染后的实际字号）、逐段检查间距、逐行检查中文断行是否有「短词＋大片空白」；
 7. **收尾**：先做最后一轮**逐字比对**（发现不一致就逐条列出、等你决定，不擅自取舍）→ 点顶部"保存"（⌘S），用 `GET /api/shows/<id>` 的版本时间戳确认写入了服务器 → 点"导出"→"同步到公众号"，等进度条走完**且无报错**。其他环境安装本 skill 时，同步仍需当次任务明确授权，且同步草稿 ≠ 群发发布。
 
-> **改内容优先走数据模型，不要靠 insertHTML 拼补**（2026-12-06 实测）：秀米只在单元格进入编辑态时把改动写进模型，而 `execCommand("insertHTML")` 多数只改渲染层——页面看着全对、版本号也变了，服务器 JSON 里却没有新内容，刷新即回退。可靠的成段/成篇重写是直接改写单元格模型的 `cell.text` 再 `$apply()`；细节与完整方法见 `references/ui-operations.md`「秀米编辑态与数据同步」。另外**不要用重启会话绕过卡顿**——会话重启不会清理 Agent Window 留下的标签页，残留标签会让后续每一步都超时，看起来像编辑器卡死；诊断顺序见同文件「BrowserSkill 会话与定位」。
+> **改内容优先走数据模型，不要靠 insertHTML 拼补**（2026-12-06 实测）：秀米只在单元格进入编辑态时把改动写进模型，而 `execCommand("insertHTML")` 多数只改渲染层——页面看着全对、版本号也变了，服务器 JSON 里却没有新内容，刷新即回退。可靠的成段/成篇重写是直接改写单元格模型的 `cell.text` 再 `$apply()`；细节与完整方法见 `references/ui-operations.md`「秀米编辑态与数据同步」。另外，**`A page frame is not responding` 多半不是页面卡死，而是 Agent Window 被其他窗口完全遮住、页面被浏览器冻结**（2026-12-13 实测定位）：打开页面后先跑 `scripts/bsk_keepalive.py` 即可避免，不要靠重启会话绕过；诊断顺序见同文件「BrowserSkill 会话与定位」和「编辑器异常状态诊断」。
 
 ## 生图渠道（可选）
 
