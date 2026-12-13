@@ -15,6 +15,10 @@ showsManager 服务；登录态由浏览器提供，脚本不经手 cookie。只
   wait-save <图文ID> --after <保存时间>  等服务器保存时间晚于给定值；编辑器点保存后用它确认
 
 每个命令都要带 --session <bsk 会话 ID> --tab <标签页 ID>，标签页必须不是目标图文的编辑器页。
+
+apply 和 remove 只动本机 copy 转存过的副本：copy 会把新副本记进 ~/.cache/xiumi-layout/copies.json，
+apply、remove 先查这份台账。数据里的 copyFromShowId 分不出原稿和副本（副本的副本仍指向最早的模板），
+所以不拿它做判断。直接改一篇不是本机转存的图文要显式加 --allow-direct；remove 不提供越过开关。
 改动文件是一个 JSON 对象，可选顶层 "title"、"desc"，以及 "ops" 列表：
 
   {"op": "set_text",  "path": "…", "html": "<p>…</p>", "expect_contains": "旧文字"}
@@ -47,6 +51,7 @@ EDITOR_URL = re.compile(r"xiumi\.us/studio/v5#/paper/for/(\d+)")
 FACT = [{"target": 'a[href="/#/studio"]', "field": "exists", "equals": True}]
 CHUNK = 60000  # 每次 evaluate 传多少字符，避开命令行长度限制
 RETRIES, RETRY_WAIT = 4, 2  # 取草稿：编辑器保存过程中数据文件会短暂不可读，隔 2 秒重试
+LEDGER = os.path.join(os.path.expanduser("~"), ".cache", "xiumi-layout", "copies.json")  # 本机 copy 转存过的副本
 WAIT_RENDER, CLOSE_TRIES = 60, 8  # 编辑器渲染的最长等待（秒）；关标签页时页面还在变化要重试的次数
 GET_FAILED = re.compile(r"GET (\S+) 返回 (\d+)")
 SKIP_KEYS = {"_comp", "_$raHTML", "_provenance", "$appendix", "authorAppendix", "style", "constraint", "pose"}
@@ -106,7 +111,10 @@ class BskError(XiumiError):
         text = str(err.get("text") or payload.get("message") or json.dumps(payload, ensure_ascii=False))
         # text 是「脚本原文 + 出错信息 + 调用栈」：去掉栈帧行，出错信息就是最后一行
         lines = [l for l in text.split("\n") if l.strip() and not l.lstrip().startswith("at ")]
-        message = lines[-1][:300] if lines else text[:300]
+        message = (lines[-1] if lines else text)[:300]
+        error = re.search(r"\b[A-Za-z]*Error: ", message)
+        if error:  # 出错信息和脚本原文挤在同一行时，只留从 “XXError:” 开始的出错信息
+            message = message[error.start():]
         hint = payload.get("hint") or ""
         super().__init__(f"bsk {cmd} 失败：{message}" + (f"\n  提示：{hint}" if hint else ""))
 
@@ -125,6 +133,36 @@ def bsk(args):
 def lit(value):
     """把 Python 值写成页面脚本里的字面量。"""
     return json.dumps(value, ensure_ascii=False)
+
+
+def ledger_read():
+    try:
+        with open(LEDGER, encoding="utf-8") as f:
+            entries = json.load(f)
+        return entries if isinstance(entries, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def ledger_write(entries):
+    os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    with open(LEDGER, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=1)
+
+
+def require_copy(show_id, allow_direct=False, deleting=False):
+    """apply / remove 只动本机 copy 转存的副本。2026-12-13 有过一次事故：调用方从输出里取错了 ID，
+    把一篇真实推送当成副本改了又删。数据里没有可靠的“这是副本”标记，所以用本机台账来认。
+    apply 可以用 allow_direct 越过（确认过目标之后）；remove 不给越过。"""
+    if str(show_id) in ledger_read():
+        return
+    where = f"图文 {show_id} 不是本机 copy 转存的副本（台账 {LEDGER} 里没有它）。"
+    if deleting:
+        raise XiumiError(where + "脚本不删它：删错原稿后，从回收站恢复也回不到原样（创建时间会被重置）。"
+                                "确需删除，请人确认后在回收站或图文列表里手动操作。")
+    if allow_direct:
+        return
+    raise XiumiError(where + "排版只在副本上做。确认上面的标题和 ID 就是当次任务指定的那篇后，加 --allow-direct 再写。")
 
 
 class Xiumi:
@@ -427,9 +465,22 @@ def cmd_copy(x, args):
                     "         created: __X.pick(await __X.show(created.show_id)), tagged: TAG !== null };")
     if not result["srcUnchanged"]:
         raise XiumiError(f"转存后源图文 {args.id} 的标题或保存时间变了，请立即检查：{result['src']['title']}")
-    print(f"源图文 {result['src']['show_id']} 未改动（已回读核对）：{result['src']['title']}")
-    print_meta(result["created"])
+    created = result["created"]
+    try:
+        entries = ledger_read()
+        entries[str(created["show_id"])] = {"source": str(args.id), "title": created["title"],
+                                            "copied_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        ledger_write(entries)
+    except OSError as e:
+        print(f"  警告：副本台账没写成（{e}），之后 apply、remove 会不认这篇副本", file=sys.stderr)
+    if args.json:
+        print(json.dumps({"new_id": created["show_id"], "title": created["title"], "source": args.id,
+                          "saved_at": created["saved_at"], "tag": args.tag if result["tagged"] else None}, ensure_ascii=False))
+        return
+    print(f"源图文未改动（已回读核对）：{result['src']['show_id']}  {result['src']['title']}")
+    print_meta(created)
     print(f"  标签：{args.tag if result['tagged'] else '未设置'}")
+    print(f"  之后对它 apply、remove 都可以；调用方取新副本的 ID 请用 copy --json 的 new_id。")
 
 
 def cmd_outline(x, args):
@@ -474,6 +525,7 @@ def cmd_apply(x, args):
         raise XiumiError("有标签页开着这篇图文的编辑器，它会定时自动保存并覆盖本次写入。先关掉再写：\n" + listing + "\n"
                          f"  关掉它：python3 scripts/xiumi_api.py --session {x.session} --tab {x.tab} close-editor {args.id}\n"
                          "  （只关本会话 Agent Window 里的；标签页里若有未保存的修改，先保存再关。）")
+    require_copy(args.id, args.allow_direct)
     result = x.put(args.id, data, meta["saved_at"])
     print(f"写入：保存时间 {result['before']['saved_at']} → {result['after']['saved_at']}")
     print(f"      数据版本 …{result['before']['show_data_name'][-13:]} → …{result['after']['show_data_name'][-13:]}")
@@ -493,18 +545,32 @@ def cmd_apply(x, args):
             print(f"  本地   {a[0]} | {a[1]} | {str(a[2])[:200]}")
             print(f"  服务器 {b[0]} | {b[1]} | {str(b[2])[:200]}")
         raise XiumiError("读回核对未通过，不要当作已保存成功")
+    # 组件之外，改动文件能碰到的顶层字段（标题、摘要）也要和写进去的一致
+    wrong = [k for k in ("title", "desc") if rb_data.get(k) != data.get(k)]
+    if wrong:
+        for k in wrong:
+            print(f"  本地   {k} = {str(data.get(k))[:60]!r}")
+            print(f"  服务器 {k} = {str(rb_data.get(k))[:60]!r}")
+        raise XiumiError(f"读回核对未通过：{'、'.join(wrong)}与写进去的不一致，不要当作已保存成功")
     n_text = sum(1 for _, _, cells in theirs for _, kind, _, _ in cells if kind == "text")
     n_img = sum(1 for _, _, cells in theirs for _, kind, _, _ in cells if kind == "image")
-    print(f"读回核对：{len(theirs)} 个组件、{n_text} 个文本格、{n_img} 个图片格全部一致。")
+    print(f"读回核对：{len(theirs)} 个组件、{n_text} 个文本格、{n_img} 个图片格全部一致，标题与摘要也一致。")
 
 
 def cmd_remove(x, args):
     if args.confirm != args.id:
         raise XiumiError("--confirm 必须与要删除的图文 ID 完全相同")
+    require_copy(args.id, deleting=True)
     result = x.eval("const info = await __X.show(" + str(args.id) + ");\n"
                     "if (!info || !info.show_id || String(info.show_id) !== " + lit(str(args.confirm)) + ") throw new Error('图文不存在或 ID 不一致: " + str(args.id) + "');\n"
                     "try { const res = await __X.sm.remove(info.show_id); return { title: info.title }; }\n"
                     "catch (e) { return { failed: true, error: __X.fail(e) }; }")
+    try:
+        entries = ledger_read()
+        entries.pop(str(args.id), None)
+        ledger_write(entries)
+    except OSError:
+        pass
     print(f"已删除到回收站：{args.id} {result['title']}")
 
 
@@ -601,11 +667,13 @@ def main(argv=None):
     parser.add_argument("--tab", required=True, help="停在秀米工作台（非目标图文编辑器）的标签页 ID")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("info"); p.add_argument("id", type=int); p.set_defaults(fn=cmd_info)
-    p = sub.add_parser("copy"); p.add_argument("id", type=int); p.add_argument("--title", required=True); p.add_argument("--tag"); p.set_defaults(fn=cmd_copy)
+    p = sub.add_parser("copy"); p.add_argument("id", type=int); p.add_argument("--title", required=True); p.add_argument("--tag")
+    p.add_argument("--json", action="store_true", help="只输出一行 JSON（含 new_id），供调用方取新副本 ID"); p.set_defaults(fn=cmd_copy)
     p = sub.add_parser("outline"); p.add_argument("id", type=int); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_outline)
     p = sub.add_parser("get"); p.add_argument("id", type=int); p.add_argument("--out", required=True); p.set_defaults(fn=cmd_get)
     p = sub.add_parser("apply"); p.add_argument("id", type=int); p.add_argument("--edits", required=True)
     p.add_argument("--out"); p.add_argument("--dry-run", action="store_true"); p.add_argument("--force", action="store_true")
+    p.add_argument("--allow-direct", action="store_true", help="目标不是本机 copy 转存的副本时也写（确认过标题和 ID 之后）")
     p.set_defaults(fn=cmd_apply)
     p = sub.add_parser("remove"); p.add_argument("id", type=int); p.add_argument("--confirm", required=True, type=int); p.set_defaults(fn=cmd_remove)
     p = sub.add_parser("open-editor"); p.add_argument("id", type=int); p.set_defaults(fn=cmd_open_editor)

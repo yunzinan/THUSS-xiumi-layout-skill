@@ -17,6 +17,7 @@ xiumi-layout/
 │   ├── xiumi_api.py             # data pipeline: save a copy, read, rewrite whole, read back and verify
 │   ├── check_show.py            # self-check: title, leftovers, accent colour, emphasis, font sizes, captions, signature, promo image, manuscript diff
 │   ├── test_check_show.py       # regression tests for the self-check
+│   ├── test_xiumi_api.py        # regression tests for the data pipeline (edits, read-back, copy-ledger guard)
 │   └── bsk_keepalive.py         # page keepalive: stops the browser freezing pages in the background Agent Window
 └── references/
     ├── ui-operations.md         # verified UI operations: session, list page, save-copy dialog, deletion, quota, APIs
@@ -54,13 +55,15 @@ bsk open "<url>" --browser <id> --json --wait-for "<text that appears once rende
 python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>   # right after every open / navigate / reload
 ```
 
+`apply` and `remove` only touch copies that this machine's `copy` created (a local ledger in `~/.cache/xiumi-layout/copies.json`); to edit an article the user saved as a copy by hand, confirm its title and ID and pass `--allow-direct`, and `remove` has no override. Deleting the wrong original is not fully undoable: the recycle bin brings it back, but with its creation date reset.
+
 The keepalive is mandatory, once per tab. The Agent Window opens behind the user's windows; when it is fully covered the browser freezes its pages, and every page action then fails with `A page frame is not responding` (diagnosed 2026-12-13 — details in ui-operations.md).
 
 Replacing content preferably stays out of the editor altogether — `scripts/xiumi_api.py` works through the Xiumi page's own data service from the studio tab:
 
 ```bash
 x() { python3 scripts/xiumi_api.py --session <id> --tab <studio_tab_id> "$@"; }   # a shell function: zsh does not word-split variables
-x copy <source_id> --title "<title>" --tag 模板          # save a copy to self, rename, tag; source read back untouched
+x copy <source_id> --title "<title>" --tag 模板 --json   # save a copy to self; read new_id from the JSON, never scrape the text output
 x outline <id>                                           # every component: path | type | cell contents
 x apply <id> --edits changes.json --dry-run              # print the plan, write nothing
 x apply <id> --edits changes.json                        # rewrite whole → read back → compare cell by cell

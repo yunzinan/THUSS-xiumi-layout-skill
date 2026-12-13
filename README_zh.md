@@ -17,6 +17,7 @@ xiumi-layout/
 │   ├── xiumi_api.py             # 数据接口：转存副本、读取、整包写入并读回核对
 │   ├── check_show.py            # 自检：标题、残留、强调色、着重、字号、图注、署名、文末宣传图、原稿比对
 │   ├── test_check_show.py       # 自检脚本的回归测试
+│   ├── test_xiumi_api.py        # 接口脚本的回归测试（改动执行、读回比对、副本台账守卫）
 │   └── bsk_keepalive.py         # 页面保活：防止后台 Agent Window 里的页面被浏览器冻结
 ├── assets/workflow.svg          # README 工作流图（同名 .png / .pdf）
 └── references/
