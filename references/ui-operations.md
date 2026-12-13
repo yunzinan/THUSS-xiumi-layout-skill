@@ -16,8 +16,7 @@
 1. `bsk open "<url>" --browser <id> --json --wait-for "<渲染完成后一定出现的文字>" --timeout-ms 45000`：一步完成建会话、导航、等待就绪，返回 `session_id`、`tab_id`、`context_id`，之后每条命令显式带 `--session`（有多个标签页时再带 `--tab-id`）。编辑器页用正文里的一段文字做 `--wait-for`；大图文要十多秒才渲染完，不用固定等待。
 2. **紧接着保活**：`python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>`。Agent Window 开在后台，被其他窗口完全遮住时浏览器会冻结里面的页面，之后所有页面操作都报 `A page frame is not responding`；持有 Web Lock 的页面不会被冻结。页面每次导航或重新加载后锁都会释放，要重跑。**会话里有几个标签页就各跑一次**：锁是全站点的标签页共享的，每个标签页持自己的一把（2026-12-13 修正：此前版本全站共用一个锁名，只有第一个标签页真正持有，其余标签页被误报为已保活）。原理与现象见「编辑器异常状态诊断」。
 3. 任务结束（无论成败）`bsk close --session <id>`：会话关闭，它开的 Agent Window 和标签页一并收掉，`bsk session list --json` 里不再有这个会话。
-
-4. **会话里再开一个页面**：`bsk tab create --session <id> --url <url> --json`，拿返回的 `tab_id` 立刻保活（它没有 `--wait-for`，保活脚本会等到页面加载完）。不要用 `bsk open … --session <已有会话>` 开第二个页面：2026-12-13 实测它不新开标签页，而是要求导航该会话的任务标签页，并被拒（`requires an unused strict observation`）。
+4. **会话里再开一个页面**（接口写完后开编辑器核对最常见）：开编辑器直接 `python3 scripts/xiumi_api.py --session <id> --tab <工作台标签页> open-editor <图文ID>`，一步完成新开标签页、保活、等画布渲染，并打印可直接执行的保存和截图命令。通用写法是 `bsk tab create --session <id> --url <url> --json`，拿返回的 `tab_id` 立刻保活（它没有 `--wait-for`）。不要用 `bsk open … --session <已有会话>` 开第二个页面：2026-12-13 实测它不新开标签页，而是要求导航该会话的任务标签页，并被拒（`requires an unused strict observation`）。
 
 ### 动作与观察（target policy）
 
@@ -33,14 +32,59 @@
 - **页面转储要省**：编辑器页一次整页 `cooperate sync` 约 1.9 秒、38KB，其中近一半是重复的上下文串。能读 DOM 字段就用 `bsk read`，能用 `evaluate --expect` 就不整页 sync；必须 sync 时用 `--max-tokens`、`--match-text` 或 `--save-full` 加 `bsk view` 控制进入上下文的量。
 - 浮动工具栏（复制/删除等）是悬停或选中组件后短暂出现的：`bsk hover` 真实悬停唤出后立即点击；点击报元素不可见说明工具栏已淡出，重新选中组件、重新标记再点。合成的 `MouseEvent` 不触发秀米的 Angular 逻辑，组件级点击必须走 `bsk click` 的可信事件。
 - **截图不带控制凭据**：`bsk screenshot --session <id> --tab-id <tab> --out <路径> --json`。0.6.0 实测加 `--context`、`--expect` 或 `--observation` 都会被拒（`invalid_params`），尽管 `--help` 里列着这些参数。
-- **关标签页要带刚拍的快照**：先 `bsk cooperate sync --session <id> --tab-id <tab> --json --max-tokens 200`，再把返回的顶层 `observation_id` 传给 `bsk tab close <tab> --session <id> --observation <id>`；`--context`、`--expect` 都不能代替。页面还在变化时会报 `The strict observation changed before this action`，重新 sync 再关即可（2026-12-13 实测新开的页面 3 次里 2 次要重试）。
+- **关标签页要带刚拍的快照**：先 `bsk cooperate sync --session <id> --tab-id <tab> --json --max-tokens 200`，再把返回的顶层 `observation_id` 传给 `bsk tab close <tab> --session <id> --observation <id>`；`--context`、`--expect` 都不能代替。页面还在变化时会报 `The strict observation changed before this action`，重新 sync 再关即可（2026-12-13 实测新开的页面 3 次里 2 次要重试）。关编辑器标签页直接用 `xiumi_api.py` 的 `close-editor`，已含重试。
 - **左侧面板（我的图库/图文收藏/剪贴板）打开后页面更重**：不在必要时刻不停在侧面板，查完即切回主画布；取图库 URL 优先用 evaluate 或接口。
+
+## 数据接口：转存、读取与整包写入（scripts/xiumi_api.py）
+
+**换内容的首选路径（2026-12-13 全流程实测）**：不开编辑器，在一个停在秀米工作台的标签页里，借秀米页面自己的 `showsManager` 服务转存副本、读出整份数据、本地改好、整包写回、再从服务器读回逐格核对。它没有编辑器页的自动保存写战，也不受页面卡顿影响，读回核对是命令的一部分。登录态由浏览器提供，脚本不经手 cookie。下文把 `python3 scripts/xiumi_api.py --session <id> --tab <工作台标签页>` 简记为 `x`，实际用时定义成 shell 函数：`x() { python3 scripts/xiumi_api.py --session <id> --tab <工作台标签页> "$@"; }`（zsh 不拆分变量里的多个参数，别用 `X="python3 …"` 加 `$X`）。
+
+**流程**
+
+1. **工作台标签页**：`https://xiumi.us/studio/v5#/index`，按「打开页面并保活」打开并保活。脚本的所有请求都从这个标签页发出；它不能是目标图文的编辑器页。
+2. **转存**：`x copy <源ID> --title "<正式标题>" --tag 模板`，输出新图文 ID。脚本转存后回读源图文，标题或保存时间变了就报错。
+3. **认路**：`x outline <新ID>` 列出全部组件（路径 | 组件类型 | 各格内容预览），加 `--json` 得机器可读结果；`x get <新ID> --out 草稿.json` 把整份数据存到本地，查样式细节用；`x info <ID>` 一行读出标题、保存时间和数据版本指针。
+4. **写改动文件**：JSON 对象，可选顶层 `title`、`desc`，以及 `ops` 列表。路径照 outline 的输出原样抄。
+5. **先试后写**：`x apply <新ID> --edits 改动.json --dry-run` 只打印计划（每处改动的旧文字 → 新文字、新建组件落在哪个路径）；确认目标没认错后去掉 `--dry-run` 真写入，加 `--out 读回.json` 可把服务器读回的数据存档。
+6. **开编辑器核对并保存**：`x open-editor <新ID>` → 截图看效果 → 执行它打印出来的保存命令 → `x wait-save <新ID> --after "<apply 输出里的保存时间>"` 确认服务器版本前进。之后还要再用接口写，先 `x close-editor <新ID>`。
+
+**改动类型**（`ops` 里每条一个 `op`）
+
+| op | 字段 | 作用 |
+| --- | --- | --- |
+| `set_text` | `path`、`html`，可选 `cell`（默认 `txt1`）、`expect_contains` | 整格替换文本格的 HTML。`expect_contains` 是前置条件：现有内容不含这段文字就不写 |
+| `set_image` | `path`、`src`，可选 `style` | 换图片格的图。`style.width` 是占所在列宽的百分比（实测列宽 343px 时 `60%` 渲染为 205.8px、`85%` 为 291.5px） |
+| `clone` | `path`、`count`，可选 `texts`、`cell` | 复制组件并插在原组件之后；`texts` 给每个副本写文字，条数不能多于 `count`。新组件换新的组件 ID |
+| `delete` | `path` | 删除组件 |
+| `insert_image` | `after`、`like`、`src`，可选 `style` | 复制 `like` 指定的图片组件，换图后插到 `after` 指定组件之后 |
+
+`style` 里值为 `null` 的键表示删掉该样式。
+
+**`apply` 自带的保护**（任何一条不过就什么都不写，或写了也报失败并以非 0 退出）
+
+- 先解析后改动：所有路径、组件类型先校验一遍，有一条不成立整份改动都不执行；`clone`/`delete` 引起的序号变化不影响后面的条目。
+- **守卫**：有标签页开着这篇图文的编辑器就拒写（它会定时自动保存并覆盖本次写入），列出是哪个标签页并给出关闭命令。`--force` 可越过，只在确认那个标签页不会保存时用。
+- **乐观锁**：写入前再读一次元信息，保存时间与取草稿时不一致（期间有人保存过）就拒写。这条按代码逻辑写入，没有在真实冲突下触发过。
+- **读回核对**：写完整份重新取回，逐组件比对路径、类型、每一格的类型、内容与样式，全部一致才输出「读回核对：N 个组件、… 全部一致」。
+
+**数据和接口的要点**
+
+- 组件路径形如 `cubes[0].pages[0].layers[0].comps.items[2].col1.items[3]`；文本格的内容在 `txt1.text`（HTML 字符串），图片格在 `img1.src` 与 `img1.style`。
+- **接口写入不刷新预览缓存**：`$appendix.htmlForPreview` 只在编辑器保存时重新生成。模板表扫描、「清理重复」的相似度比对读的正是这个字段，所以接口写完要在编辑器里保存一次再往下走。
+- **编辑器保存不会冲掉接口写入的内容**：2026-12-13 逐字段 diff 核对，保存只改了编辑器自己的簿记字段（`_comp._viewport._FRONTVIEW` 渲染缓存指纹、`_$raHTML`、`$appendix.editingState`、`$appendix.htmlForPreview`，并去掉顶层 `owner`），51 个组件的内容与样式指纹前后完全一致。
+- **点保存后的一两秒内读到的是旧版本或 400**：保存进行时数据文件接口（`/api/shows/<id>/data/editing`）返回 400，元信息里的保存时间也还没前进。脚本取草稿时会自动重试（4 次、间隔 2 秒，实测触发过）；确认保存用 `wait-save`，不要点完保存读一次就下结论。
+- **图片**：`set_image`/`insert_image` 需要秀米图库的图片地址，先按「上传和替换图片」上传再取直链。把图片连同图注写进文本格也可行（2026-12-13 实测）：`clone` 一个文本组件，`texts` 里给 `<p style="text-align:center;"><img src="<直链>" style="width:50%;max-width:100%;display:inline-block;vertical-align:middle;"></p>`，后面跟一段图注 `<p>`，图片按列宽的 50% 渲染，图注紧贴图下。接口直传 `POST /api/assets/image/data`（传 `{base64, filename}`，返回 `target_uri`）只用 544 字节的 PNG 试通过，大图未验证。
+- **脚本的边界**：只能复制、修改、删除这篇图文里已有的组件。从图文收藏、模板库插入新组件，设置封面，调整图文设置，仍要在编辑器里做：先接口写内容，再 `open-editor` 完成这些操作并保存。
+- **非官方接口**：调用的是秀米页面自己的服务（`showsManager` 的 `copy`/`update`/`remove`），秀米改版后可能失效，届时改用界面操作。图文不存在、已删除或不属于当前账号时，命令报「读取图文 <ID> 失败：Common:Failed_NotFound（可能已被删除，或不属于当前登录的账号）」并以非 0 退出。
+- **删除**：`x remove <ID> --confirm <ID>`，进回收站并立即释放额度；`--confirm` 必须与 ID 完全相同，否则拒删。
 
 ## 秀米编辑态与数据同步（关键机制）
 
+本节的方法用于**必须在编辑器里**做的修改（接口脚本表达不了的结构调整，见上一节「脚本的边界」）；成篇内容的替换先用上一节的接口脚本。
+
 - 秀米是 Angular 应用，**只有组件处于“编辑态”（单元格获得焦点，class 含 `tn-on-editing`）时的修改才会写入数据模型**；对未激活组件直接改 DOM 并派发事件，改动只在渲染层，一旦重新渲染或保存刷新就会回退丢失。
 - **`execCommand("insertHTML")` 在多数文本格上只改渲染层，不进模型（2026-12-06 实测）**：即使单元格已 `tn-on-editing`、选区正确、右键菜单也显示格式已变，保存后版本指针推进但服务器 JSON 里没有新内容；刷新页面立刻回退。`insertText`（纯文本，无标记）相对可靠，但会丢掉行内样式，且 `$` 符号在部分输入路径会被吞掉（实测 `$xiumi-layout` 变成 `-layout`）。**结论：不要用 insertHTML/insertText 承担成篇或成段的重写**，它们只适合逐字小改。
-- **成篇/成段重写走数据模型（首选，2026-12-06 验证可行）**：文本格的正文 HTML 存在单元格模型的 `cell.text` 字段。取到该格后直接整体赋值，再触发一次摘要：
+- **在编辑器里成篇/成段重写走数据模型（2026-12-06 验证可行）**：文本格的正文 HTML 存在单元格模型的 `cell.text` 字段。取到该格后直接整体赋值，再触发一次摘要：
   1. 从目标段落向上爬到最近的 `tn-cell-inst` 元素，`angular.element(el).scope()` 拿到 scope，正文对象是 `scope.cell`；
   2. 读 `scope.cell.text` 得到该格现有 HTML 字符串（含全部 `<p>`），改写后 `scope.cell.text = 新HTML`；
   3. `scope.$root.$apply()`（或 `scope.$apply()`）触发重渲染与模型写入；
@@ -56,6 +100,7 @@
 - 保存是否成功以服务器数据为准：同源请求 `GET /api/shows/<图文id>`（带 credentials）返回标题、封面 `cover` 和数据版本指针 `show_data_name`（路径末段是毫秒时间戳）。保存后该时间戳必须变化；不变即未保存成功。
 - **图文标题写入后必须用 `GET /api/shows/<id>` 的 `title` 字段复核**，不要只看编辑器输入框或 `deskCtrl.showData` 的回读值：曾出现页面模型回读已新、最终保存/自动保存仍写成旧别名的情形（2026-11-16 反馈）。最可靠的改名入口是图文列表卡片的「编辑标题」弹窗（改名即时持久化到服务器）；`saved_at` 每隔整 10 分钟前进一次且内容回旧，说明有另一个编辑器标签页在自动保存旧状态——用 `bsk tab list` 找到并请用户关闭，或转存新副本绕开（见 SKILL.md「保存失败与多开写战」）。
 - 编辑器顶部工具栏自左向右为：打开、预览、保存（悬停提示 ⌘+S）、导出、更多。收尾顺序按 SKILL.md「保存与同步」执行：保存完成 → 导出 → 同步到公众号 → 等待导出进度条走完且无报错弹窗；出现"出错啦…网络错误"类对话框时按「编辑器异常状态诊断」处理后重试。
+- 用辅助脚本更快：`xiumi_api.py info <ID>` 读保存时间和数据版本指针，`wait-save <ID> --after "<之前的保存时间>"` 等到保存时间前进为止，`get <ID> --out 文件` 把正文数据 JSON 存到本地（走页面的编辑数据地址，不用自己解 gzip）。刚点完保存的一两秒内读到的可能还是旧版本，以保存时间为准。
 - 正文数据 JSON（`show_data_url` 指向的文件，gzip 压缩）用 shell `curl --compressed` 下载后核对文字、封面地址与内联样式是否已写入；JSON 内 HTML 是转义形式，检查 `font-size:` 等片段时注意转义引号。浏览器页内 `fetch` 拉 `sd.xiumius.cn` 的文件会跨域失败，页内只取 API 元数据，文件内容交给 shell curl。
 - `GET /api/shows/<id>/histories` 列出历史版本备份（`sd.xiumius.cn/history/...` 下的 gzip JSON），可用于核对“丢失前”的内容状态；下载后 `gunzip` 解开查看。
 
@@ -64,7 +109,7 @@
 - **查表**：《推送模板表》（xlsx + md 速查版）在排版工作区。速查版按内容类型给出首选模板的秀米 ID；用编辑链接 `https://xiumi.us/studio/v5#/paper/for/<id>/cube/0` 在已登录浏览器打开，核对标题与内容后再作为模板使用。
 - **列表页定位**：图文列表按 14 条/页懒加载，不自动无限加载；旧文用搜索定位——搜索框 `input[placeholder*="输入标题或描述"]` 填词后**必须点击搜索图标**（`a.glyphicon-search`）才触发，仅回车不生效。同名拷贝卡片必须按秀米 ID 区分：卡片容器 `.show-item`，编辑链接 `a[href$="/paper/for/<id>"]`。
 - **卡片操作按钮**是带 `title` 的 `span.action-btn-small`（`copy`=另存给其他用户、`tag`=设置标签、`delete`=删除），另有 `span.glyphicon-edit`（编辑标题）；悬停浮现但元素常驻 DOM，标记唯一 id 后 `bsk click --selector` 点击。
-- **转存**：点「另存给其他用户」→ 弹窗页签「另存给个人 / 另存给团队 / 另存二维码 / 另存记录」→「另存给个人」联系人表首行「自己｜另存给自己」勾选 →「确定」（未选择时该按钮 disabled）。转存副本保留全部组件样式，原稿不动；副本数据 `authorAppendix.actions.copyFromShowId` 记录来源 ID，可核对转存关系。转存后立即改标题并打「模板」标签。
+- **转存**：点「另存给其他用户」→ 弹窗页签「另存给个人 / 另存给团队 / 另存二维码 / 另存记录」→「另存给个人」联系人表首行「自己｜另存给自己」勾选 →「确定」（未选择时该按钮 disabled）。转存副本保留全部组件样式，原稿不动；副本数据 `authorAppendix.actions.copyFromShowId` 记录来源 ID，可核对转存关系。转存后立即改标题并打「模板」标签。**用接口脚本一步到位**：`xiumi_api.py copy <源ID> --title "<标题>" --tag 模板`（见「数据接口」），它会回读确认原稿没被动过；界面方式留作备用。
 - **删除与额度**：点卡片删除按钮**没有二次确认**，直接删除并提示“已删除至回收站”——务必按 ID 定位后再点。额度（「已保存图文」计数，`GET /api/shows/count?show_type=paper&version`）删除后立即减少；回收站（路由 `#/studio/recycle`）不占额度，为腾额度无需彻底删除。
 - **清理重复的验证**（删除前必做）：下载两篇正文 JSON（方法见上节），比较 `htmlForPreview` 去标签文本与 HTML 的相似度、图片 `src` 差集，并核对 `release_at`/`saved_at`。文本相似度 1.0（或一方图片为另一方严格子集且文本相同）才算重复；相似度低或双方均已发布的变体不算重复，保留。多份同名取保存最新且方向明确的那份保留，修版方向（谁缺图、谁更新）核对后再删。
 - **重新扫描维护模板表**：列表 `GET /api/shows/by/untag?show_type=paper&team_id&limit=100&page=0&sort_by=created`（页内 fetch 带 credentials），单篇元数据 `GET /api/shows/<id>`；正文 JSON 用 shell `curl --compressed` 下载，从 `$appendix.htmlForPreview` 提取全文文本、字号分布、主题色、图片数、署名等特征；自由画布格式无该字段，按 `cubes` 递归兜底提取。上次扫描与生成脚本在排版工作区 `tpl-survey/scripts/`（`extract.py` 提特征、`annotate.py` 生成 xlsx 并把 xlsx 与 md 速查版同步复制到本 skill 的 `references/`），路径如变动以当次为准；逐篇的内容归类与模板角色需人工判断，脚本只产特征底稿，md 速查版为手工评注文件。
@@ -119,7 +164,7 @@
 - `bsk upload` 可能因扩展“允许访问文件 URL”权限被拒（错误 `Not allowed`）：备选方案是在页面内用 evaluate 构造——base64 → `fetch(data:…)` 取 blob → `new File` → `DataTransfer` 赋给 `input[type=file]` 并派发 `change` 事件，同样能触发图库上传；上传后用图片字节数或 MD5 核对图库中确实出现了当次文件。**这条路实测稳定可用**（2026-12-06 连传 4 张），且不依赖系统文件对话框。
 - 页面里有多个 `input[type=file]`，多数是隐藏的拖放区模板，往隐藏 input 注入文件不会有任何反应。从**可见的“上传图片(无水印)”按钮**文字向上找最近的可 `input[type=file]` 再注入；大文件 base64 分块（每块约 250KB，`window.__b64` 累加）可绕过 evaluate 参数长度限制。
 - **图库图片 URL 的取法（2026-12-06）**：打开「我的图库」面板后，用 evaluate 收集 `img[src]` 里含 `1whuc/i/` 且带 `sz_<字节数>` 的地址，去掉查询串即永久直链（形如 `https://img.xiumi.us/xmi/ua/<team>/i/<hash>-sz_<bytes>.png`）。**`sz_` 后面的字节数就是原文件大小**，可用它和本地文件逐一比对，确认「哪张 URL 对应哪张图」——这一步必须做，实测曾把「模型广场」当成「概览页」插进正文，图注与内容对不上（2026-12-06 反馈）。
-- **插入图片到指定位置（2026-12-06 推荐）**：不要靠「先点锚点再点图库图」——实测该方式会把图插进**当前选中组件的内部**（曾连续三次把图插进字段卡片里而不是卡片之外），因为点图库图时目标取决于当前 cell 编辑态而非点击位置。可靠做法是**把 `<img>` 直接写进目标格的 `cell.text`**（见「秀米编辑态与数据同步」）：在 HTML 中定位到要插图的段落标签前，插入一段 `<p style="text-align:center;..."><img src="<直链>" style="width:85%;max-width:100%;display:inline-block;vertical-align:middle;"></p>`，需要图注时紧跟一段 12px 灰色小字 `<p>`。一次 `$apply` 即到位，位置精确、可带图注、不污染相邻组件。
+- **插入图片到指定位置（2026-12-06 推荐）**：不要靠「先点锚点再点图库图」——实测该方式会把图插进**当前选中组件的内部**（曾连续三次把图插进字段卡片里而不是卡片之外），因为点图库图时目标取决于当前 cell 编辑态而非点击位置。可靠做法是**把 `<img>` 直接写进目标格的 `cell.text`**（见「秀米编辑态与数据同步」）：在 HTML 中定位到要插图的段落标签前，插入一段 `<p style="text-align:center;..."><img src="<直链>" style="width:85%;max-width:100%;display:inline-block;vertical-align:middle;"></p>`，需要图注时紧跟一段 12px 灰色小字 `<p>`。一次 `$apply` 即到位，位置精确、可带图注、不污染相邻组件。走接口脚本时是同一段 HTML，放进 `clone` 的 `texts` 或 `set_text` 的 `html`（见「数据接口」）。
 - **Figure 宽度**：正文内容图 85% 左右较舒适（与 SKILL.md 的 50%～80% 相比，秀米画布 85% 视觉上接近满宽但不溢出，按需取 70%～85%）；头图/海报可 90%～100%；小物件 15%～40%。写进 `<img style="width: X%;">` 即可，不必再用右侧宽度面板。
 - 推荐保留已有图片布局：复制图片及其装饰边框，点击其中的原图片，再点击左侧已上传的目标图片，实现替换（仅当**明确要替换某张图**时用这个路径，不要用它在空白处插图）。
 - 每次插图/换图后检查：位置是否落在预期章节、图注是否紧邻该图下方、比例与裁切是否正常、有没有图重复出现。
