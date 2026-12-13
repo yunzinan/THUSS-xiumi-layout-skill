@@ -14,8 +14,10 @@
 ### 打开页面并保活（必做）
 
 1. `bsk open "<url>" --browser <id> --json --wait-for "<渲染完成后一定出现的文字>" --timeout-ms 45000`：一步完成建会话、导航、等待就绪，返回 `session_id`、`tab_id`、`context_id`，之后每条命令显式带 `--session`（有多个标签页时再带 `--tab-id`）。编辑器页用正文里的一段文字做 `--wait-for`；大图文要十多秒才渲染完，不用固定等待。
-2. **紧接着保活**：`python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>`。Agent Window 开在后台，被其他窗口完全遮住时浏览器会冻结里面的页面，之后所有页面操作都报 `A page frame is not responding`；持有 Web Lock 的页面不会被冻结。页面每次导航或重新加载后锁都会释放，要重跑。原理与现象见「编辑器异常状态诊断」。
+2. **紧接着保活**：`python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>`。Agent Window 开在后台，被其他窗口完全遮住时浏览器会冻结里面的页面，之后所有页面操作都报 `A page frame is not responding`；持有 Web Lock 的页面不会被冻结。页面每次导航或重新加载后锁都会释放，要重跑。**会话里有几个标签页就各跑一次**：锁是全站点的标签页共享的，每个标签页持自己的一把（2026-12-13 修正：此前版本全站共用一个锁名，只有第一个标签页真正持有，其余标签页被误报为已保活）。原理与现象见「编辑器异常状态诊断」。
 3. 任务结束（无论成败）`bsk close --session <id>`：会话关闭，它开的 Agent Window 和标签页一并收掉，`bsk session list --json` 里不再有这个会话。
+
+4. **会话里再开一个页面**：`bsk tab create --session <id> --url <url> --json`，拿返回的 `tab_id` 立刻保活（它没有 `--wait-for`，保活脚本会等到页面加载完）。不要用 `bsk open … --session <已有会话>` 开第二个页面：2026-12-13 实测它不新开标签页，而是要求导航该会话的任务标签页，并被拒（`requires an unused strict observation`）。
 
 ### 动作与观察（target policy）
 
@@ -30,6 +32,8 @@
 - **保存**：`bsk press "Meta+s" --ref @eN --session <id> --context <ctx>`（`@eN` 是顶栏「保存」按钮的引用）或 `bsk click @eN`，都不用重新 sync。同名控件有隐藏副本时，用 evaluate 给可见目标赋唯一 `id`，再 `bsk click --selector "#id"`；不要用裸类名选择器点保存（曾误触"放弃修改并离开"确认框）。
 - **页面转储要省**：编辑器页一次整页 `cooperate sync` 约 1.9 秒、38KB，其中近一半是重复的上下文串。能读 DOM 字段就用 `bsk read`，能用 `evaluate --expect` 就不整页 sync；必须 sync 时用 `--max-tokens`、`--match-text` 或 `--save-full` 加 `bsk view` 控制进入上下文的量。
 - 浮动工具栏（复制/删除等）是悬停或选中组件后短暂出现的：`bsk hover` 真实悬停唤出后立即点击；点击报元素不可见说明工具栏已淡出，重新选中组件、重新标记再点。合成的 `MouseEvent` 不触发秀米的 Angular 逻辑，组件级点击必须走 `bsk click` 的可信事件。
+- **截图不带控制凭据**：`bsk screenshot --session <id> --tab-id <tab> --out <路径> --json`。0.6.0 实测加 `--context`、`--expect` 或 `--observation` 都会被拒（`invalid_params`），尽管 `--help` 里列着这些参数。
+- **关标签页要带刚拍的快照**：先 `bsk cooperate sync --session <id> --tab-id <tab> --json --max-tokens 200`，再把返回的顶层 `observation_id` 传给 `bsk tab close <tab> --session <id> --observation <id>`；`--context`、`--expect` 都不能代替。页面还在变化时会报 `The strict observation changed before this action`，重新 sync 再关即可（2026-12-13 实测新开的页面 3 次里 2 次要重试）。
 - **左侧面板（我的图库/图文收藏/剪贴板）打开后页面更重**：不在必要时刻不停在侧面板，查完即切回主画布；取图库 URL 优先用 evaluate 或接口。
 
 ## 秀米编辑态与数据同步（关键机制）

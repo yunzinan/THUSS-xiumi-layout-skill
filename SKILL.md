@@ -21,7 +21,7 @@ description: 在秀米网页中沿用已有推送模板或从零排版公众号�
 - 记录编辑前的正文和用户已经做过的修改。多轮任务中重新检查当前页面，避免覆盖用户在两次操作之间的新修改。
 - **开工前预检写冲突**：排版（尤其逐字改动）开始前，用 `bsk tab list` 检查同一篇图文是否已在其他标签页打开（用户窗口或历史会话残留）——任何打开该图文的编辑器标签页都会约每 10 分钟自动保存一次其内存状态，会周期性覆盖服务器并令本会话保存失败（详见「保存与同步」的保存失败与多开写战）。发现冲突页先请用户关闭；用户不在时按同节转存新副本绕开。
 - 图文信息中的“请输入作者”一栏默认不填写，留空即可；供稿人信息只在文末署名区体现。
-- 实际操作前阅读 [界面操作与常见问题](references/ui-operations.md)。开工前用 `bsk doctor` 确认守护进程与扩展连接正常；多个浏览器实例在线时用 `bsk browsers` 确认哪个已登录秀米，打开页面时用 `--browser <id>` 显式指定。**每次用 `bsk open` 打开页面、导航或重新加载之后，立刻运行 `python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>` 保活**：被遮住的 Agent Window 里的页面会被浏览器冻结，之后全部操作报 `A page frame is not responding`。具体元素、坐标和菜单状态以实时观察为准。
+- 实际操作前阅读 [界面操作与常见问题](references/ui-operations.md)。开工前用 `bsk doctor` 确认守护进程与扩展连接正常；多个浏览器实例在线时用 `bsk browsers` 确认哪个已登录秀米，打开页面时用 `--browser <id>` 显式指定。**每次用 `bsk open` 打开页面、导航或重新加载之后，立刻运行 `python3 scripts/bsk_keepalive.py --session <id> --tab <tab_id>` 保活，会话里有几个标签页就各保活一次**：被遮住的 Agent Window 里的页面会被浏览器冻结，之后全部操作报 `A page frame is not responding`。会话里再开页面用 `bsk tab create`，不要对已有会话再用 `bsk open --session`。具体元素、坐标和菜单状态以实时观察为准。
 
 ## 模板查找与转存（模板表工作流）
 
