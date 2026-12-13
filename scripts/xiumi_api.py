@@ -128,8 +128,10 @@ def lit(value):
 
 
 class Xiumi:
-    def __init__(self, session, tab):
-        self.session, self.tab, self.ctx = session, tab, None
+    def __init__(self, session, tab, context=None, fact=None):
+        """fact 是 evaluate 每次都要成立的事实（默认：工作台顶栏有「我的秀米」）；编辑器页要换成页面里有的控件。"""
+        self.session, self.tab, self.ctx = session, tab, context
+        self.fact = json.dumps(fact if fact is not None else FACT)
 
     def context(self):
         # 切换过标签页后旧 context 会失效，所以每次运行都重新拿一次（工作台页很轻）。
@@ -144,7 +146,7 @@ class Xiumi:
         # 整段包在函数里：页面会保留上次脚本的全局声明，顶层 const 第二次会报重复声明。
         js = "(async () => {\n" + PRELUDE + "\n" + body + "\n})();"
         payload = bsk(["evaluate", js, "--session", self.session, "--tab-id", self.tab, "--context", self.context(),
-                       "--expect", json.dumps(FACT), "--json"])
+                       "--expect", self.fact, "--json"])
         value = payload.get("value")
         if isinstance(value, dict) and value.get("failed"):
             raise XiumiError("页面内请求失败：" + json.dumps(value, ensure_ascii=False)[:600])
